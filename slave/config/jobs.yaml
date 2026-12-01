@@ -1,80 +1,15 @@
 jobs:
-  # - job_id: job_001
-  #   branch_id: branch_01
-  #   branch_name: Main Branch
-  #   camera_id: 9d49206b-1257-4a7f-ba96-c06835875ad9
-  #   camera_name: cam_tapo
-  #   camera_stream: rtsp://192.168.1.13:8554/tp
-  #   zone_id: 119c0c2b-f813-44f2-b7bb-6ed81b6819de
-  #   zone_name: office
-  #   latitude: 22.6909196
-  #   longitude: 72.8638229
-  #   location: nadiad
-  #   model_assignments:
-  #     - model_type: number_plate
-  #       model_name: number_plate.pt
-  #       camera_model_assign_id: a8c06a2f-40c0-4d4d-9cdd-41edeb3d57e1
-  #       model_id: 2d20cf91-dd5b-46d2-a197-d58ec9f0348d
-
-  # - job_id: job_002
-  #   branch_id: branch_01
-  #   branch_name: Main Branch
-  #   camera_id: 9d49206b-1257-4a7f-ba96-c06835875ad9
-  #   camera_name: cam_tapo
-  #   camera_stream: rtsp://192.168.1.13:8554/cam006
-  #   zone_id: 119c0c2b-f813-44f2-b7bb-6ed81b6819de
-  #   zone_name: office
-  #   latitude: 22.6909196
-  #   longitude: 72.8638229
-  #   location: nadiad
-  #   model_assignments:
-  #     - model_type: number_plate
-  #       model_name: number_plate.pt
-  #       camera_model_assign_id: a8c06a2f-40c0-4d4d-9cdd-41edeb3d57e1
-  #       model_id: 2d20cf91-dd5b-46d2-a197-d58ec9f0348d
-
-  - job_id: job_001
-    branch_id: branch_01
-    branch_name: Main Branch
-    camera_id: 9d49206b-1257-4a7f-ba96-c06835875ad9
-    camera_name: cam_tapo
-    camera_stream: rtsp://192.168.1.13:8554/cam006
-    zone_id: 119c0c2b-f813-44f2-b7bb-6ed81b6819de
-    zone_name: office
-    latitude: 22.6909196
-    longitude: 72.8638229
-    location: nadiad
-    model_assignments:
-      - model_type: vehicle
-        model_name: vehicle.pt
-        camera_model_assign_id: 5e7a1c3d-2b4f-4a8e-9c6d-1f0e3b5a7d92
-        model_id: e1b9c4a2-6d3f-4b7e-8a1c-2d5f7e9b0c34
-      - model_type: vehicle_color
-        model_name: vehicle_color.pt
-        camera_model_assign_id: a8c06a2f-40c0-4d4d-9cdd-41edeb3d57e1
-        model_id: 2d20cf91-dd5b-46d2-a197-d58ec9f0348d
-      - model_type: vehicle_text
-        model_name: vehicle_text.onnx
-        camera_model_assign_id: 3b9d2f61-8c4e-4a17-b5d2-6e0f1a9c7b48
-        model_id: 9f4c1e7a-2d8b-4c3f-a6e5-0b7d3c2a1f96
-      - model_type: number_plate
-        model_name: number_plate.pt
-        camera_model_assign_id: c41f9e10-5b2a-4f7e-9d3a-7e8b2a6c1d44
-        model_id: 7b3e2a91-1c4d-4e8f-a2b6-93d5f0e7c812
-  # - job_id: job_002
-  #   branch_id: branch_01
-  #   branch_name: Main Branch
-  #   camera_id: 9d49206b-1257-4a7f-ba96-c06835875ad9
-  #   camera_name: cam_tapo
-  #   camera_stream: rtsp://localhost:8554/cam_tapo_105
-  #   zone_id: 119c0c2b-f813-44f2-b7bb-6ed81b6819de
-  #   zone_name: office
-  #   latitude: 22.6909196
-  #   longitude: 72.8638229
-  #   location: nadiad
-  #   model_assignments:
-  #     - model_type: face
-  #       model_name: face_detection_yunet_2023mar_int8.onnx
-  #       camera_model_assign_id: a8c06a2f-40c0-4d4d-9cdd-41edeb3d57e1
-  #       model_id: 2d20cf91-dd5b-46d2-a197-d58ec9f0348d
-
+- job_id: 2e57844b-7369-4c02-b5be-683bd4f0bd6e
+  branch_id: 13b05153-6b85-49aa-9a93-2ef0fca13e01
+  branch_name: GANDHINAGAR
+  camera_id: 8f089b27-04b5-4744-b0db-7c699e0cfba9
+  camera_name: Camera 105
+  camera_stream: rtsp://admin12345:admin12345@192.168.1.105:554/stream1
+  zone_id: 134e6915-f61e-44e0-9a9b-57da8e964e46
+  zone_name: Office
+  model_assignments:
+  - model_type: person
+    model_name: person.pt
+    camera_model_assign_id: f39b0412-5ad0-4ca2-a48d-3c8da20c0929
+    model_id: 5ce9fedf-46cd-4923-b607-365e2608ddfd
+  location: Office
