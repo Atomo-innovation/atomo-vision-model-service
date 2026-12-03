@@ -147,7 +147,8 @@ class StorageCleanupAgent:
     def stop(self) -> None:
         """Signal the polling thread to stop and wait up to 10 seconds."""
         self._stop.set()
-        self._thread.join(timeout=10)
+        if self._thread.is_alive():
+            self._thread.join(timeout=10)
         log.info("StorageCleanupAgent stopped")
 
     # ------------------------------------------------------------------

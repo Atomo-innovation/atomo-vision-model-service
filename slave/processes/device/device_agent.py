@@ -23,15 +23,15 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from typing import Optional
+from typing import Callable, Optional
 
 import nats
 
-from slave.config import DeviceConfig, NatsConfig
+from slave.config import DeviceConfig, NatsConfig, REPO_ROOT
 from slave.logging.logger import get_logger
 from slave.processes.device.command_subscriber import build_command_handler
+from slave.processes.device.config_sync import poll_slave_config_once
 from slave.processes.device.runtime_status import RuntimeStatus
-from slave.processes.device.registration_publisher import publish_registration
 from slave.processes.device.telemetry_publisher import publish_event, telemetry_loop
 
 log = get_logger(__name__)
@@ -44,11 +44,15 @@ class DeviceAgent:
         device_config: DeviceConfig,
         jobs_yaml_path: Optional[str] = None,
         runtime_status: Optional[RuntimeStatus] = None,
+        slave_yaml_path: Optional[str] = None,
+        on_reload_needed: Optional[Callable[[], None]] = None,
     ) -> None:
         self._nats_config = nats_config
         self._device_config = device_config
         self._jobs_yaml_path = jobs_yaml_path
         self._runtime_status = runtime_status
+        self._slave_yaml_path = slave_yaml_path
+        self._on_reload_needed = on_reload_needed
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._run, name="device-agent", daemon=True)
         self._stop_event: Optional[asyncio.Event] = None
@@ -103,7 +107,7 @@ class DeviceAgent:
             log.info("device agent NATS connection closed")
 
         attempt = 0
-        while True:
+        while not (self._stop_event and self._stop_event.is_set()):
             host = self._nats_config.host
             scheme = "ws" if self._nats_config.use_websocket else "nats"
             url = f"{scheme}://{host}:{self._nats_config.port}"
@@ -126,29 +130,69 @@ class DeviceAgent:
                 attempt += 1
                 wait_s = min(self._nats_config.reconnect_wait_seconds * attempt, 30)
                 log.warning("device agent could not reach %s (attempt %d): %s — retrying in %.0fs", url, attempt, exc, wait_s)
-                await asyncio.sleep(wait_s)
+                if self._stop_event is not None:
+                    try:
+                        await asyncio.wait_for(self._stop_event.wait(), timeout=wait_s)
+                        return None
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(wait_s)
+        return None
+
+    async def _poll_until_configured(self) -> None:
+        import os
+
+        target_path = self._slave_yaml_path or os.path.join(REPO_ROOT, "config", "slave.yaml")
+        poll_interval = 5.0
+        log.info("device agent NATS host not configured — polling backend every %.0fs", poll_interval)
+        self._ready.set()
+        while not self._stop_event.is_set():
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=poll_interval)
+                return
+            except asyncio.TimeoutError:
+                pass
+            try:
+                should_reload = await asyncio.to_thread(poll_slave_config_once, target_path)
+                if should_reload and self._on_reload_needed is not None:
+                    log.info("backend config updated while waiting for NATS — triggering reload")
+                    self._on_reload_needed()
+                    return
+            except Exception:
+                log.exception("error polling backend for slave config")
 
     async def _main(self) -> None:
         self._stop_event = asyncio.Event()
         dc = self._device_config
         nc = None
 
+        if not self._nats_config.host:
+            await self._poll_until_configured()
+            return
+
         try:
             nc = await self._connect()
+            if nc is None:
+                return
             self._nc = nc
 
             device_name = dc.device_name
             nc_cfg = self._nats_config
             data_subject = nc_cfg.health_subject.format(device_name=device_name)  # per-device topic — the NATS broker's ACL for this account only grants publish on this exact pattern, not a flat topic (confirmed: "permissions violation for publish to device.health")
             cmd_subject = nc_cfg.cmd_subject.format(device_name=device_name)
-            register_subject = nc_cfg.register_subject.format(device_name=device_name)
             self._data_subject = data_subject
 
-            handler = build_command_handler(device_name, self._jobs_yaml_path, dc.ip, self._runtime_status)
+            handler = build_command_handler(
+                device_name,
+                self._jobs_yaml_path,
+                dc.ip,
+                self._runtime_status,
+                slave_yaml_path=self._slave_yaml_path,
+                on_reload_needed=self._on_reload_needed,
+            )
             await nc.subscribe(cmd_subject, cb=handler)
             log.info("listening for device commands on %s", cmd_subject)
-
-            await publish_registration(nc, register_subject, dc)
         except Exception:
             log.exception("device agent failed to start")
             return

@@ -1,15 +1,17 @@
-jobs:
-- job_id: 2e57844b-7369-4c02-b5be-683bd4f0bd6e
-  branch_id: 13b05153-6b85-49aa-9a93-2ef0fca13e01
-  branch_name: GANDHINAGAR
-  camera_id: 8f089b27-04b5-4744-b0db-7c699e0cfba9
-  camera_name: Camera 105
-  camera_stream: rtsp://admin12345:admin12345@192.168.1.105:554/stream1
-  zone_id: 134e6915-f61e-44e0-9a9b-57da8e964e46
-  zone_name: Office
-  model_assignments:
-  - model_type: person
-    model_name: person.pt
-    camera_model_assign_id: f39b0412-5ad0-4ca2-a48d-3c8da20c0929
-    model_id: 5ce9fedf-46cd-4923-b607-365e2608ddfd
-  location: Office
+# jobs:
+# - job_id: 0b30e7f2-b01f-4796-b094-e64919346d89
+#   branch_id: f3844b3c-90fa-41d7-99a7-d88f52a59074
+#   branch_name: Gandhinagar
+#   camera_id: 6c837222-9fc8-47a0-9767-002a4a85d10c
+#   camera_name: Camera 105
+#   camera_stream: rtsp://admin12345:admin12345@192.168.1.105:554/stream1
+#   zone_id: 80542a4a-ddfe-4674-80ed-9f2a001a1aa3
+#   zone_name: Office
+#   model_assignments:
+#   - model_type: person
+#     model_name: person.pt
+#     camera_model_assign_id: 6d7f9cad-9749-4b8b-8083-2b110a982683
+#     model_id: b226c169-7982-4524-a51d-2dd9d2cd7cc4
+#   latitude: 22.6909196
+#   longitude: 72.8638229
+#   location: Office

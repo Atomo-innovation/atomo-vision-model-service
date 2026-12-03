@@ -48,6 +48,11 @@ class Publisher:
             # else to report them since publish() is fire-and-forget.
             log.warning("publisher NATS error: %s", error)
 
+        if not self._config.host:
+            log.info("publisher NATS host not configured — waiting for slave.yaml configuration")
+            self._ready.set()
+            return
+
         attempt = 0
         while True:
             try:

@@ -5,6 +5,7 @@ opencv-python>=4.8
 numpy>=1.24
 minio>=7.2
 psutil>=5.9   # device telemetry/heartbeat (processes/device/); falls back to timestamp-only if absent
+zeroconf>=0.131.0  # mDNS service discovery (_atomo-master._tcp.local.) for master backend URL
 
 # Person .pt runtime only. Not required for .nb/.so-only NPU deployments.
 #ultralytics>=8.2
