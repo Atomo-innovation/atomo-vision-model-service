@@ -60,6 +60,10 @@ class NatsSubscriber:
         async def closed_cb():
             log.info("subscriber NATS connection closed")
 
+        if not self._config.host:
+            log.info("NATS subscriber host not configured — skipping connect until configured")
+            return
+
         attempt = 0
         while True:
             try:

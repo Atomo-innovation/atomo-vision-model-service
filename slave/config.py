@@ -9,6 +9,7 @@ polling interval, video segmenting). Model-specific configuration
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -36,7 +37,7 @@ class NatsConfig: # NatsConfig is a dataclass that holds the configuration for c
     # per-device pattern, not a flat shared topic.
     health_subject: str = "devices.{device_name}.health"
     cmd_subject: str = "devices.{device_name}.cmd"
-    register_subject: str = "devices.{device_name}.register"
+    register_subject: Optional[str] = "devices.{device_name}.register"
 
     @property
     def url(self) -> str:
@@ -150,6 +151,39 @@ class DeviceConfig:
     supported_models: tuple[str, ...] = ("person",)
 
 
+@dataclass(frozen=True)
+class BackendConfig:
+    """HTTP endpoint settings for fast-api_backend startup/offline sync."""
+
+    url: Optional[str] = None
+    host: Optional[str] = None
+    port: int = 8000
+    timeout_seconds: float = 5.0
+
+    def resolve_base_url(
+        self,
+        nats_host: Optional[str] = None,
+        approval_status: Optional[str] = None,
+    ) -> Optional[str]:
+        env_url = (os.environ.get("BACKEND_URL") or "").strip()
+        if env_url:
+            return env_url.rstrip("/")
+        if self.url and str(self.url).strip():
+            return str(self.url).strip().rstrip("/")
+        env_host = (os.environ.get("MASTER_IP") or "").strip()
+        if self.host and str(self.host).strip():
+            return f"http://{str(self.host).strip()}:{self.port}"
+        if env_host:
+            return f"http://{env_host}:{self.port}"
+        nats_clean = (nats_host or "").strip()
+        if nats_clean and (
+            approval_status == "approved"
+            or nats_clean.lower() not in ("127.0.0.1", "localhost", "::1")
+        ):
+            return f"http://{nats_clean}:{self.port}"
+        return None
+
+
 @dataclass(frozen=True) # slave_config is a dataclass that holds the overall configuration for the slave node, including the NATS configuration, jobs configuration, MinIO configuration, video configuration, logging configuration, device configuration, and the base directory for resolving relative paths.
 class SlaveConfig:
     nats: NatsConfig
@@ -159,6 +193,8 @@ class SlaveConfig:
     logging: LoggingConfig
     device: DeviceConfig
     storage_cleanup: StorageCleanupConfig = field(default_factory=StorageCleanupConfig)  # safe default if key absent from slave.yaml
+    backend: BackendConfig = field(default_factory=BackendConfig)
+    config_path: str = field(default_factory=lambda: os.path.join(REPO_ROOT, "config", "slave.yaml"))
     _base_dir: str = field(default=REPO_ROOT) # _base_dir is a private field that holds the base directory for resolving relative paths in the configuration. It defaults to the repository root directory, but can be overridden if needed.
 
     def resolve_path(self, relative_path: str) -> str: # resolve path is a method that takes a relative path as input and resolves it against the base directory of the configuration. If the input path is already absolute, it returns it unchanged; otherwise, it joins the base directory with the relative path to produce an absolute path.
@@ -186,36 +222,66 @@ def _load_storage_cleanup_config(raw: dict) -> StorageCleanupConfig:
     )
 
 
-def load_slave_config(path: str | None = None) -> SlaveConfig: # load_slave_config is a function that loads and validates the configuration from the specified slave.yaml file (or the default path if none is provided) and returns a SlaveConfig object containing the parsed configuration data. It raises a ValueError if any required sections are missing from the YAML file.
-    """Load and validate config/slave.yaml into a SlaveConfig."""
-    config_path = path or os.path.join(REPO_ROOT, "config", "slave.yaml") # config_path is the path to the slave.yaml configuration file. If a path is provided as an argument, it uses that; otherwise, it defaults to "config/slave.yaml" in the repository root directory.
-    with open(config_path, "r", encoding="utf-8") as fh: # opens the slave.yaml file for reading with UTF-8 encoding and assigns the file handle to fh.
-        raw = yaml.safe_load(fh) or {} # yaml.safe_load(fh) reads the contents of the file and parses it as YAML, returning a Python dictionary. If the file is empty or cannot be parsed, it defaults to an empty dictionary.
+def _load_backend_config(raw: dict) -> BackendConfig:
+    backend_raw = raw.get("backend") or {}
+    return BackendConfig(
+        url=backend_raw.get("url"),
+        host=backend_raw.get("host"),
+        port=int(backend_raw.get("port", 8000)),
+        timeout_seconds=float(backend_raw.get("timeout_seconds", 5.0)),
+    )
 
+
+_DEFAULT_PUBLISH_SUBJECTS = (
+    "devices.*.health",
+    "devices.*.detections",
+)
+_DEFAULT_SUBSCRIBE_SUBJECTS = (
+    "_INBOX.>",
+    "*.jobs.assign",
+    "*.jobs.unassign",
+    "devices.*.cmd",
+)
+
+
+def load_slave_config(path: str | None = None) -> SlaveConfig: # load_slave_config is a function that loads and validates the configuration from the specified slave.yaml file (or the default path if none is provided) and returns a SlaveConfig object containing the parsed configuration data. Safe defaults are applied when slave.yaml is missing or partially populated.
+    """Load config/slave.yaml into a SlaveConfig, applying safe defaults when empty or missing."""
+    config_path = path or os.path.join(REPO_ROOT, "config", "slave.yaml") # config_path is the path to the slave.yaml configuration file. If a path is provided as an argument, it uses that; otherwise, it defaults to "config/slave.yaml" in the repository root directory.
     try:
-        nats_raw = raw["nats"] # extracts the "nats" section from the parsed YAML dictionary and assigns it to nats_raw. This section contains the configuration for connecting to the NATS server.
-        jobs_raw = raw["jobs"] # extracts the "jobs" section from the parsed YAML dictionary and assigns it to jobs_raw. This section contains the configuration for job management.
-        minio_raw = raw["minio"] # extracts the "minio" section from the parsed YAML dictionary and assigns it to minio_raw. This section contains the configuration for connecting to the MinIO object storage.
-    except KeyError as exc:
-        raise ValueError(f"slave.yaml is missing required section: {exc}") from exc  # raises a ValueError with a message indicating which required section is missing from the slave.yaml file if any of the expected sections ("nats", "jobs", or "minio") are not found in the parsed YAML dictionary. The original KeyError is chained to provide context for the error.
+        with open(config_path, "r", encoding="utf-8") as fh: # opens the slave.yaml file for reading with UTF-8 encoding and assigns the file handle to fh.
+            loaded_raw = yaml.safe_load(fh)
+    except FileNotFoundError:
+        loaded_raw = {}
+
+    if loaded_raw is None:
+        raw: dict = {}
+    elif isinstance(loaded_raw, dict):
+        raw = loaded_raw
+    else:
+        raise ValueError(f"slave.yaml must parse to a YAML mapping, got {type(loaded_raw).__name__}")
+
+    nats_raw = raw.get("nats") or {} # extracts the "nats" section from the parsed YAML dictionary and assigns it to nats_raw.
+    jobs_raw = raw.get("jobs") or {} # extracts the "jobs" section from the parsed YAML dictionary and assigns it to jobs_raw.
+    minio_raw = raw.get("minio") or {} # extracts the "minio" section from the parsed YAML dictionary and assigns it to minio_raw.
 
     # Every subject this account uses is derived from nats.permissions
-    # (the broker ACL's own publish/subscribe lists) instead of being
-    # duplicated as separate keys — permissions is the single source
-    # of truth for what this account is granted, so a subject that
-    # isn't actually granted can't silently drift from what's used.
-    try:
-        perms = nats_raw["permissions"]
-        publish_subjects = perms["publish"]
-        subscribe_subjects = perms["subscribe"]
-    except KeyError as exc:
-        raise ValueError(f"slave.yaml nats.permissions is missing required key: {exc}") from exc
+    # (the broker ACL's own publish/subscribe lists) when present, falling
+    # back to standard per-device patterns when slave.yaml is unconfigured.
+    perms = nats_raw.get("permissions") or {}
+    publish_subjects = perms.get("publish") or list(_DEFAULT_PUBLISH_SUBJECTS)
+    subscribe_subjects = perms.get("subscribe") or list(_DEFAULT_SUBSCRIBE_SUBJECTS)
 
-    def _pick(subjects: list, matches, label: str) -> str:
+    def _pick_or_default(subjects: list, matches, default: str) -> str:
         for s in subjects:
             if matches(s):
                 return s
-        raise ValueError(f"slave.yaml nats.permissions has no subject for {label} (looked in {subjects})")
+        return default
+
+    def _pick_optional(subjects: list, matches) -> Optional[str]:
+        for s in subjects:
+            if matches(s):
+                return s
+        return None
 
     # job/stop/detection subjects are now per-device
     # ("<device_name>.jobs.assign" / ".jobs.unassign" /
@@ -224,24 +290,35 @@ def load_slave_config(path: str | None = None) -> SlaveConfig: # load_slave_conf
     # health/cmd/register below, subscriber.py uses job_subject/
     # stop_subject as-is with no runtime .format() step, so resolve the
     # "*" wildcard to this device's own device_name right here.
-    device_name_for_subjects = raw.get("device_name", "unknown-device")
-    job_subject = _pick(subscribe_subjects, lambda s: s.endswith(".jobs.assign"), "job_subject").replace("*", device_name_for_subjects)
-    stop_subject = _pick(subscribe_subjects, lambda s: s.endswith(".jobs.unassign"), "stop_subject").replace("*", device_name_for_subjects)
-    detection_subject = _pick(publish_subjects, lambda s: s.startswith("devices.") and s.endswith(".detections"), "detection_subject").replace("*", device_name_for_subjects)
+    device_name_for_subjects = str(
+        raw.get("device_name")
+        or os.environ.get("DEVICE_NAME")
+        or socket.gethostname()
+        or "unknown-device"
+    )
+    job_subject = _pick_or_default(subscribe_subjects, lambda s: s.endswith(".jobs.assign"), "*.jobs.assign").replace("*", device_name_for_subjects)
+    stop_subject = _pick_or_default(subscribe_subjects, lambda s: s.endswith(".jobs.unassign"), "*.jobs.unassign").replace("*", device_name_for_subjects)
+    detection_subject = _pick_or_default(publish_subjects, lambda s: s.startswith("devices.") and s.endswith(".detections"), "devices.*.detections").replace("*", device_name_for_subjects)
     upload_subject = detection_subject  # same subject today, both roles share it
-    health_subject = _pick(publish_subjects, lambda s: s.startswith("devices.") and s.endswith(".health"), "health_subject").replace("*", "{device_name}")
-    cmd_subject = _pick(subscribe_subjects, lambda s: s.startswith("devices.") and s.endswith(".cmd"), "cmd_subject").replace("*", "{device_name}")
-    register_subject = _pick(publish_subjects, lambda s: s.startswith("devices.") and s.endswith(".register"), "register_subject").replace("*", "{device_name}")
+    health_subject = _pick_or_default(publish_subjects, lambda s: s.startswith("devices.") and s.endswith(".health"), "devices.*.health").replace("*", "{device_name}")
+    cmd_subject = _pick_or_default(subscribe_subjects, lambda s: s.startswith("devices.") and s.endswith(".cmd"), "devices.*.cmd").replace("*", "{device_name}")
+    raw_register_subject = _pick_optional(publish_subjects, lambda s: s.startswith("devices.") and s.endswith(".register"))
+    register_subject = raw_register_subject.replace("*", "{device_name}") if raw_register_subject else None
+
+    minio_endpoint = str(minio_raw.get("endpoint") or "")
+    minio_bucket = str(minio_raw.get("bucket") or "")
+    minio_enabled_raw = minio_raw.get("enabled")
+    minio_enabled = bool(minio_enabled_raw) if minio_enabled_raw is not None else bool(minio_endpoint and minio_bucket)
 
     return SlaveConfig( # returns a new instance of the SlaveConfig dataclass, initialized with the parsed configuration data from the YAML file. Each section of the configuration is passed to the corresponding dataclass constructor (NatsConfig, JobsConfig, MinioConfig, VideoConfig, LoggingConfig, DeviceConfig), and the base directory is set to REPO_ROOT.
         nats=NatsConfig( # NatsConfig is initialized with the values extracted from the "nats" section of the YAML file, including host, port, subjects for job control, detection results, and upload events, as well as optional user credentials and reconnect wait time.
-            host=nats_raw["host"],
-            port=int(nats_raw["port"]),
+            host=str(nats_raw.get("host") or ""),
+            port=int(nats_raw.get("port") or 4222),
             job_subject=job_subject,
             stop_subject=stop_subject,
             detection_subject=detection_subject,
             upload_subject=upload_subject,
-            reconnect_wait_seconds=float(nats_raw.get("reconnect_wait_seconds", 2.0)),
+            reconnect_wait_seconds=float(nats_raw.get("reconnect_wait_seconds") or 2.0),
             user=nats_raw.get("user"),
             password=nats_raw.get("password"),
             use_websocket=bool(nats_raw.get("use_websocket", False)), # reads nats.use_websocket from slave.yaml (default false) — flips NatsConfig.url between ws:// and nats://
@@ -250,32 +327,34 @@ def load_slave_config(path: str | None = None) -> SlaveConfig: # load_slave_conf
             register_subject=register_subject,
         ),
         jobs=JobsConfig( # JobsConfig is initialized with the values extracted from the "jobs" section of the YAML file, including the path to the jobs directory and the polling interval.
-            path=jobs_raw["path"],
-            poll_interval_seconds=int(jobs_raw.get("poll_interval_seconds", 60)),
+            path=str(jobs_raw.get("path") or "config/jobs.yaml"),
+            poll_interval_seconds=int(jobs_raw.get("poll_interval_seconds") or 60),
         ),
         minio=MinioConfig( # MinioConfig is initialized with the values extracted from the "minio" section of the YAML file, including the endpoint, access key, secret key, and bucket information.
-            endpoint=minio_raw["endpoint"],
-            access_key=minio_raw["access_key"],
-            secret_key=minio_raw["secret_key"],
-            bucket=minio_raw["bucket"],
+            endpoint=minio_endpoint,
+            access_key=str(minio_raw.get("access_key") or ""),
+            secret_key=str(minio_raw.get("secret_key") or ""),
+            bucket=minio_bucket,
             secure=bool(minio_raw.get("secure", False)),
-            enabled=bool(minio_raw.get("enabled", True)), # reads minio.enabled from slave.yaml (default true) — set false to skip MinIO client construction and all uploads
+            enabled=minio_enabled, # reads minio.enabled from slave.yaml (defaults true when endpoint+bucket are configured, false when unconfigured)
         ),
         video=VideoConfig(**(raw.get("video") or {})), # VideoConfig is initialized with the values extracted from the "video" section of the YAML file, or defaults if the section is missing. It includes the duration of each video segment, the temporary directory for storing video segments, and the frames per second (FPS) of the video segments.
         logging=LoggingConfig(**(raw.get("logging") or {})), # LoggingConfig is initialized with the values extracted from the "logging" section of the YAML file, or defaults if the section is missing. It includes the directory for log files, the maximum size of each log file, the number of backup log files to keep, and the logging level.
         storage_cleanup=_load_storage_cleanup_config(raw),
+        backend=_load_backend_config(raw),
         device=DeviceConfig( # device identity (device_id/device_name/password/device_role/ip/dns_name/mac_id/serial_no/status/approval_status) lives at slave.yaml's top level, not nested under a "device:" key — matches the flat shape of the auto-generated registration record this stands in for. heartbeat_interval_seconds stays nested under device: (timing, not identity).
-            device_id=raw.get("device_id", ""),
-            device_name=raw.get("device_name", "unknown-device"),
-            password=raw.get("password", ""),
-            device_role=raw.get("device_role", "slave"),
-            ip=raw.get("ip", ""),
-            dns_name=raw.get("dns_name", ""),
-            mac_id=raw.get("mac_id", ""),
-            serial_no=raw.get("serial_no", ""),
-            status=raw.get("status", "Active"),
-            approval_status=raw.get("approval_status", "pending"),
-            heartbeat_interval_seconds=float((raw.get("device") or {}).get("heartbeat_interval_seconds", 5.0)),
+            device_id=str(raw.get("device_id") or ""),
+            device_name=device_name_for_subjects,
+            password=str(raw.get("password") or ""),
+            device_role=str(raw.get("device_role") or "slave"),
+            ip=str(raw.get("ip") or ""),
+            dns_name=str(raw.get("dns_name") or ""),
+            mac_id=str(raw.get("mac_id") or ""),
+            serial_no=str(raw.get("serial_no") or ""),
+            status=str(raw.get("status") or "Active"),
+            approval_status=str(raw.get("approval_status") or "pending"),
+            heartbeat_interval_seconds=float((raw.get("device") or {}).get("heartbeat_interval_seconds") or 5.0),
         ),
+        config_path=config_path,
         _base_dir=REPO_ROOT, # _base_dir is set to the repository root directory, which is used for resolving relative paths in the configuration. This allows the configuration to reference files and directories relative to the root of the repository.
     )

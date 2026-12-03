@@ -33,6 +33,7 @@ for _env_var in (
 
 import asyncio
 import signal
+import sys
 import threading
 
 import cv2
@@ -40,6 +41,7 @@ import cv2
 from slave.config import load_slave_config
 from slave.logging.log_manager import LogManager
 from slave.logging.logger import get_logger
+from slave.processes.device.config_sync import sync_slave_config_on_startup
 from slave.processes.device.device_agent import DeviceAgent
 from slave.processes.device.runtime_status import RuntimeStatus
 from slave.processes.job.job_manager import JobManager
@@ -67,6 +69,11 @@ def _bootstrap_jobs_yaml(path: str) -> None:
         job_store.save_jobs(path, [])
 
 
+def _reexec_process() -> None:
+    argv = list(sys.orig_argv) if getattr(sys, "orig_argv", None) else [sys.executable, *sys.argv]
+    os.execv(sys.executable, argv)
+
+
 def main() -> None:
     # Same reasoning as the env vars above — caps OpenCV's own internal
     # thread pool (parallel_for_, used by resize/rectangle/putText/
@@ -82,6 +89,10 @@ def main() -> None:
     LogManager.init(log_dir, config.logging.max_bytes, config.logging.backup_count, config.logging.level)
     log = get_logger(__name__)
     log.info("Slave node starting up")
+
+    # Apply any pending approval/config changes from fast-api_backend before
+    # constructing NATS, MinIO, or worker services.
+    config = sync_slave_config_on_startup(config)
 
     jobs_yaml_path = config.resolve_path(config.jobs.path)
     _bootstrap_jobs_yaml(jobs_yaml_path)
@@ -160,12 +171,25 @@ def main() -> None:
     subscriber_thread = threading.Thread(target=_run_subscriber, name="nats-subscriber", daemon=True)
     subscriber_thread.start()
 
+    shutdown_event = threading.Event()
+    restart_requested = False
+
+    def _request_restart() -> None:
+        nonlocal restart_requested
+        restart_requested = True
+        shutdown_event.set()
+
     # Device health/telemetry/command channel — independent of the job
     # pipeline above (see processes/device/device_agent.py).
-    device_agent = DeviceAgent(config.nats, config.device, jobs_yaml_path, runtime_status)
+    device_agent = DeviceAgent(
+        config.nats,
+        config.device,
+        jobs_yaml_path,
+        runtime_status,
+        slave_yaml_path=config.config_path,
+        on_reload_needed=_request_restart,
+    )
     device_agent.start()
-
-    shutdown_event = threading.Event()
 
     # Internal webcam-enrollment API. It loads the same YuNet/SFace models as
     # live face recognition but runs independently, so enrollment cannot stop
@@ -198,6 +222,10 @@ def main() -> None:
     storage_cleanup_agent.stop()
     publisher.stop()
     log.info("Slave node shutdown complete")
+
+    if restart_requested:
+        log.info("restarting slave process to apply updated slave.yaml")
+        _reexec_process()
 
 
 if __name__ == "__main__":
