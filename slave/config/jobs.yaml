@@ -1,17 +1,17 @@
-# jobs:
-# - job_id: 0b30e7f2-b01f-4796-b094-e64919346d89
-#   branch_id: f3844b3c-90fa-41d7-99a7-d88f52a59074
-#   branch_name: Gandhinagar
-#   camera_id: 6c837222-9fc8-47a0-9767-002a4a85d10c
-#   camera_name: Camera 105
-#   camera_stream: rtsp://admin12345:admin12345@192.168.1.105:554/stream1
-#   zone_id: 80542a4a-ddfe-4674-80ed-9f2a001a1aa3
-#   zone_name: Office
-#   model_assignments:
-#   - model_type: person
-#     model_name: person.pt
-#     camera_model_assign_id: 6d7f9cad-9749-4b8b-8083-2b110a982683
-#     model_id: b226c169-7982-4524-a51d-2dd9d2cd7cc4
-#   latitude: 22.6909196
-#   longitude: 72.8638229
-#   location: Office
+jobs:
+- job_id: d5633f41-bef1-4b47-8a6a-39c3a9ad0e2b
+  branch_id: dd762ce5-9c98-4fdf-a0bb-7c196683c802
+  branch_name: Gandhinagar
+  camera_id: cb2b0861-07c8-401c-95ff-f32766542c86
+  camera_name: demo
+  camera_stream: rtsp://192.168.1.28:8554/cb2b0861-07c8-401c-95ff-f32766542c86
+  zone_id: b2356d76-0d99-4ad9-92a8-6e89c54e0089
+  zone_name: Office
+  model_assignments:
+  - model_type: person
+    model_name: person.nb
+    camera_model_assign_id: ec016bc9-1f0d-4e76-af7d-b0b55d00d6be
+    model_id: 568a3585-c53c-4fef-96a0-a1d93fcc7b1d
+  latitude: 23.004
+  longitude: 72.5431
+  location: workstation

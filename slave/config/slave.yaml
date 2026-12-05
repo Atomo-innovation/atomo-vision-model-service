@@ -1,23 +1,23 @@
-# device_id: 21bbdd77-0f79-4168-ab42-87779520a839
-# device_name: slave
-# device_role: slave
-# ip: 192.168.1.38
-# dns_name: slave.local
-# mac_id: D0:AB:D5:F3:8A:9F
-# serial_no: SN-D5F38A9F
-# status: Active
-# approval_status: approved
-# nats:
-#   host: 192.168.1.28
-#   port: 4222
-#   use_websocket: false
-#   reconnect_wait_seconds: 2
-#   user:
-#   password:
-# minio:
-#   endpoint: 192.168.1.28:9000
-#   access_key: minioadmin
-#   secret_key: minioadmin
-#   bucket: face
-#   secure: false
-#   enabled: true
+device_id: ac1efb45-a05c-4ef3-bf96-51749eb07c89
+device_name: neha-zbook
+device_role: master
+ip: 192.168.1.28
+dns_name: master.local
+mac_id: 40:EC:99:B6:58:55
+serial_no: SN-99B65855
+status: Active
+approval_status: approved
+nats:
+  host: 192.168.1.28
+  port: 4222
+  use_websocket: false
+  reconnect_wait_seconds: 2
+  user:
+  password:
+minio:
+  endpoint: 192.168.1.28:9000
+  access_key: minioadmin
+  secret_key: minioadmin
+  bucket: face
+  secure: false
+  enabled: true
