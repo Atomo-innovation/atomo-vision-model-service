@@ -314,11 +314,19 @@ def sync_slave_config_on_startup(
         result = apply_slave_config(target_path, payload)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            log.info("device %s not found in backend (404) — attempting HTTP registration", device_name)
-            reg_resp = register_slave_with_backend(base_url, config, poster=poster)
-            reg_res = _try_apply_registration_response(target_path, device_name, reg_resp)
-            if reg_res is not None and reg_res.changed:
-                return load_slave_config(target_path)
+            role = (config.device.device_role or "slave").strip().lower()
+            if role != "slave":
+                log.info(
+                    "device %s (role=%s) not found via slave-config (404) — skipping /register-slave",
+                    device_name,
+                    role,
+                )
+            else:
+                log.info("device %s not found in backend (404) — attempting HTTP registration", device_name)
+                reg_resp = register_slave_with_backend(base_url, config, poster=poster)
+                reg_res = _try_apply_registration_response(target_path, device_name, reg_resp)
+                if reg_res is not None and reg_res.changed:
+                    return load_slave_config(target_path)
         else:
             level = log.warning if needs_approval else log.info
             level("backend slave-config sync returned HTTP %s for %s: %s", exc.code, device_name, exc.reason)

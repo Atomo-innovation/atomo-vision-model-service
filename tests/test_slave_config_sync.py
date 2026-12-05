@@ -725,5 +725,51 @@ def test_poll_slave_config_once_detects_approval_from_empty_db_and_empty_yaml(
     assert loaded.nats.host == "192.168.1.10"
 
 
+def test_master_role_skips_register_slave_on_404_and_syncs_master_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = tmp_path / "slave.yaml"
+    cfg_path.write_text("", encoding="utf-8")
+    monkeypatch.setenv("DEVICE_NAME", "neha-zbook")
+    monkeypatch.setenv("DEVICE_ROLE", "master")
+    monkeypatch.setenv("BACKEND_URL", "http://127.0.0.1:8000")
+
+    cfg_master = load_slave_config(str(cfg_path))
+    assert cfg_master.device.device_role == "master"
+
+    posted: List[tuple[str, Dict[str, Any]]] = []
+
+    def not_found_fetcher(url: str, timeout: float) -> Dict[str, Any]:
+        raise urllib.error.HTTPError(url, 404, "Not Found", hdrs=None, fp=None)  # type: ignore[arg-type]
+
+    def fail_if_called_poster(url: str, body: Dict[str, Any], timeout: float) -> Dict[str, Any]:
+        posted.append((url, body))
+        return {}
+
+    after_404 = sync_slave_config_on_startup(
+        cfg_master,
+        str(cfg_path),
+        fetcher=not_found_fetcher,
+        poster=fail_if_called_poster,
+    )
+    assert after_404 is cfg_master
+    assert posted == []
+
+    # Once backend returns master payload from /slave-config, it is applied cleanly.
+    master_payload = _approval_payload(
+        device_name="neha-zbook",
+        device_role="master",
+        mac_id="AA:BB:CC:DD:EE:01",
+    )
+    synced = sync_slave_config_on_startup(
+        cfg_master,
+        str(cfg_path),
+        fetcher=lambda url, timeout: master_payload,
+    )
+    assert synced.device.device_role == "master"
+    assert synced.device.approval_status == "approved"
+    assert synced.nats.host == "192.168.1.10"
+
+
 
 
